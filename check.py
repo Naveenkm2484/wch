@@ -1,4 +1,4 @@
-import html, os, re, time, urllib.parse, urllib.request
+import html, json, os, re, time, urllib.parse, urllib.request
 
 SITE = "https://www.hmtwatches.in/"
 PRODUCTS = """
@@ -25,6 +25,10 @@ PRODUCTS = """
 1246-hmt-pilot-automatic-ls-black-brown-strap
 1247-hmt-pilot-automatic-ls-black-black-strap
 """.split()
+# product links from other shops
+OTHER = [
+    "https://kalawatches.com/products/warli-art-edition-terracotta",
+]
 # pages scanned for newly listed matching watches
 SCAN = ["", "hmt_premium_watches"]
 NEW = r"product-(\d+-[a-z0-9-]*(?:kannadiga|gandaberunda|automatic)[a-z0-9-]*)"
@@ -47,6 +51,20 @@ def status(page):
         return "unknown"
     return "sold out" if re.search("out of stock|coming soon", found[0]) else "IN STOCK"
 
+def other_status(url):
+    # Shopify shops publish stock as data at <product link>.js
+    try:
+        data = json.loads(urllib.request.urlopen(urllib.request.Request(
+            url + ".js", headers={"User-Agent": "Mozilla/5.0"}), timeout=20).read())
+        return "IN STOCK" if data["available"] else "sold out"
+    except Exception as e:
+        print("no shop data:", e)
+    # otherwise use the availability tags inside the page
+    tags = set(re.findall(r"schema\.org/(instock|outofstock|soldout)", fetch(url)))
+    if tags == {"instock"}:
+        return "IN STOCK"
+    return "sold out" if tags and "instock" not in tags else "unknown"
+
 products = list(PRODUCTS)
 for path in SCAN:
     try:
@@ -56,20 +74,27 @@ for path in SCAN:
     except Exception as e:
         print("scan error:", path, e)
 
+try:
+    with open("state.json") as f:
+        alerted = set(json.load(f))
+except FileNotFoundError:
+    alerted = set()
+
 report, failed = [], []
-for slug in products:
-    url = SITE + "product-" + slug
+watches = [(slug, SITE + "product-" + slug, False) for slug in products]
+watches += [(url.rsplit("/", 1)[-1], url, True) for url in OTHER]
+for name, url, other in watches:
     try:
-        state = status(fetch(url))
+        state = other_status(url) if other else status(fetch(url))
     except Exception as e:
-        print(slug, e)
+        print(name, e)
         state = "unknown"
-    print(slug, "-", state)
-    report.append(f"{slug}: {state}")
+    print(name, "-", state)
+    report.append(f"{name}: {state}")
     if state == "IN STOCK":
-        send("HMT IN STOCK! " + url)
+        send("IN STOCK! " + url)
     elif state == "unknown":
-        failed.append(slug)
+        failed.append(name)
     time.sleep(1)
 
 if os.environ.get("EVENT") == "workflow_dispatch":
