@@ -1,4 +1,4 @@
-name: HMT watch
+name: wch
 on:
   schedule:
     - cron: "3-59/5 * * * *"
